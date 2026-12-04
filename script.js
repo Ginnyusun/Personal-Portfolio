@@ -62,6 +62,21 @@ const stage = document.querySelector(".stage");
 const cursor = document.querySelector("#scrollCursor");
 const introScreen = document.querySelector("#introScreen");
 const enterButton = document.querySelector("#enterButton");
+const enterLabel = document.querySelector("#enterLabel");
+const introLoader = document.querySelector("#introLoader");
+const introStatus = document.querySelector("#introStatus");
+const introPercent = document.querySelector("#introPercent");
+const introHint = document.querySelector("#introHint");
+const siteShell = document.querySelector(".site-shell");
+const imageVariants = globalThis.PORTFOLIO_IMAGES || {};
+const imageJobs = new Map();
+const imageQueue = [];
+let imageRequests = 0;
+let imagesStarted = false;
+let imageFocus = -1;
+let introReady = false;
+let introRetry = false;
+let introStartY = null;
 
 let activeIndex = 0;
 let position = activeIndex;
@@ -111,6 +126,7 @@ function trackMetrics() {
 }
 
 function slideTemplate(film, index) {
+  const asset = imageVariants[film.image];
   const isPortfolio = Boolean(film.portfolio);
   const titleContent = film.titleLines
     ? film.titleLines.map(line => `<span class="film-title-line">${line}</span>`).join("")
@@ -122,7 +138,7 @@ function slideTemplate(film, index) {
     ? `<span class="award-year">${film.awardYear}</span>`
     : `<span class="award-year">${film.awardYear}</span><span class="award-name">${film.award}</span>${film.awardLogo ? `<span class="award-logo">${film.awardLogo}</span>` : ""}`;
   return `<article class="slide" data-index="${index}" aria-hidden="${index === activeIndex ? "false" : "true"}"
-    ><div class="slide-shell"><img class="slide-image" src="${film.image}" alt="${film.title} film still" loading="eager" draggable="false" /><div class="slide-content"><div class="slide-details">
+    ><div class="slide-shell"><img class="slide-image" src="${asset?.preview || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='9'/%3E"}" alt="${film.title} film still" width="${asset?.width || 1920}" height="${asset?.height || 1080}" decoding="async" draggable="false" /><div class="slide-content"><div class="slide-details">
       <div class="award-block${isPortfolio ? " is-year-only" : ""}">${awardContent}</div>
       <div class="reviews${isPortfolio ? " is-technologies" : ""}">${sideContent}</div>
       <div class="film-info${isPortfolio ? " is-portfolio" : ""}"><span class="film-genre">${film.genre}</span><h1 class="film-title${film.titleClass ? ` ${film.titleClass}` : ""}">${titleContent}</h1><div class="film-meta"><div class="film-meta-row"><span>DIRECTOR</span><span>${film.director}</span></div><div class="film-meta-row"><span>YEAR</span><span>${film.year}</span></div><div class="film-meta-row"><span>CATEGORY</span><span>${film.genre}</span></div></div></div>
@@ -139,12 +155,134 @@ function renderSlides() {
   }));
 }
 
+// Start only two full-size transfers at once; navigation moves its target to the front.
+function loadCard(index, priority = "low") {
+  index = modulo(index, films.length);
+  const existing = imageJobs.get(index);
+  if (existing) {
+    if (priority === "high" && imageQueue.includes(existing)) {
+      imageQueue.splice(imageQueue.indexOf(existing), 1);
+      existing.priority = "high";
+      imageQueue.unshift(existing);
+    }
+    return existing.promise;
+  }
+  const job = { index, priority };
+  job.promise = new Promise(resolve => { job.resolve = resolve; });
+  imageJobs.set(index, job);
+  if (priority === "high") imageQueue.unshift(job);
+  else imageQueue.push(job);
+  pumpImages();
+  return job.promise;
+}
+
+function pumpImages() {
+  while (imageRequests < 2 && imageQueue.length) {
+    const job = imageQueue.shift();
+    imageRequests++;
+    const film = films[job.index];
+    const asset = imageVariants[film.image];
+    const image = slides.querySelector(`[data-index="${job.index}"] .slide-image`);
+    image.fetchPriority = job.priority;
+    image.sizes = "(max-width: 767px) calc(100vw - 32px), 92vw";
+    const decode = async () => {
+      try {
+        if (asset) image.srcset = asset.srcset;
+        image.src = asset?.src || film.image;
+        await image.decode();
+      } catch {
+        // Keep numbered originals usable if an optimized asset is missing.
+        image.removeAttribute("srcset");
+        image.src = film.image;
+        await image.decode();
+      }
+    };
+    decode().then(() => job.resolve(true), () => {
+      if (asset) image.src = asset.preview;
+      imageJobs.delete(job.index);
+      job.resolve(false);
+    }).finally(() => {
+      imageRequests--;
+      pumpImages();
+    });
+  }
+}
+
+function prioritizeCards(index) {
+  if (!imagesStarted || index === imageFocus) return;
+  imageFocus = index;
+  loadCard(index, "high");
+  loadCard(index + 1, "high");
+  loadCard(index - 1, "high");
+  loadCard(index + 2);
+  loadCard(index - 2);
+}
+
+function setIntroProgress(value) {
+  const progress = Math.round(value);
+  introScreen.style.setProperty("--load-progress", `${progress}%`);
+  introLoader.setAttribute("aria-valuenow", String(progress));
+  introPercent.textContent = `${progress}%`;
+}
+
+async function prepareIntro() {
+  introRetry = false;
+  introReady = false;
+  enterButton.disabled = true;
+  enterLabel.textContent = "LOADING";
+  introStatus.textContent = "Preparing your visit";
+  introHint.textContent = "A moment before the first frame.";
+  setIntroProgress(0);
+  siteShell.inert = true;
+  let completed = 0;
+  const advance = result => { setIntroProgress(++completed / 4 * 100); return result; };
+  const timeout = window.setTimeout(() => {
+    introReady = true;
+    enterButton.disabled = false;
+    enterLabel.textContent = "ENTER";
+    introHint.textContent = "Taking a little longer. Enter while the images finish loading.";
+  }, 12000);
+  const fonts = Promise.race([
+    Promise.all([document.fonts.load('16px "Neue Brucke"'), document.fonts.load('16px "NB International"')]),
+    new Promise(resolve => window.setTimeout(resolve, 3000))
+  ]).catch(() => {}).then(advance);
+  // Decode the first frame before spending bandwidth on its neighbours.
+  const firstReady = await loadCard(activeIndex, "high").then(advance);
+  await Promise.all([
+    loadCard(activeIndex + 1, "high").then(advance),
+    loadCard(activeIndex - 1, "high").then(advance),
+    fonts
+  ]);
+  window.clearTimeout(timeout);
+  if (!firstReady && !document.body.classList.contains("site-entered")) {
+    introRetry = true;
+    introReady = false;
+    enterButton.disabled = false;
+    enterLabel.textContent = "RETRY";
+    introStatus.textContent = "The first frame couldn't load";
+    introHint.textContent = "Check your connection, then try again.";
+    return;
+  }
+  introReady = true;
+  enterButton.disabled = false;
+  enterLabel.textContent = "ENTER";
+  introScreen.classList.add("is-ready");
+  introStatus.textContent = "Your first frames are ready";
+  introHint.textContent = "Drag up, scroll, or enter to explore.";
+  imagesStarted = true;
+  prioritizeCards(activeIndex);
+  for (let offset = 2; offset <= films.length / 2; offset++) {
+    loadCard(activeIndex + offset);
+    loadCard(activeIndex - offset);
+  }
+}
+
 function updateChrome(index) {
   activeIndex = modulo(index, films.length);
   const film = films[activeIndex];
   document.querySelectorAll(".drawer-film-list button").forEach((button, i) => button.classList.toggle("is-active", i === activeIndex));
   menuTitle.textContent = film.title;
-  menuThumb.src = film.image;
+  menuThumb.src = imageVariants[film.image]?.thumb || film.image;
   menuCategory.textContent = film.genre;
   menuYear.textContent = film.year;
   menuMinutes.textContent = `MIN.${film.minutes}`;
@@ -153,6 +291,7 @@ function updateChrome(index) {
 function renderTrack() {
   const metrics = trackMetrics();
   const nearestIndex = modulo(Math.round(position), films.length);
+  prioritizeCards(nearestIndex);
   const slideElements = slides.querySelectorAll(".slide");
 
   slideElements.forEach((slide, index) => {
@@ -266,11 +405,13 @@ function animateTo(target, onComplete, durationOverride) {
 }
 
 function goToIndex(index) {
+  loadCard(index, "high");
   const delta = cyclicDistance(index, position);
   animateTo(position + delta);
 }
 
 function next(step) {
+  loadCard(Math.round(position) + step, "high");
   animateTo(Math.round(position) + step);
 }
 
@@ -369,7 +510,10 @@ stage.addEventListener("pointerleave", () => {
 });
 
 function enterSite() {
+  if (introRetry) { prepareIntro(); return; }
+  if (!introReady || document.body.classList.contains("site-entered")) return;
   enterButton.blur();
+  siteShell.inert = false;
   document.body.classList.add("site-entered");
   window.setTimeout(() => {
     introScreen.inert = true;
@@ -378,8 +522,22 @@ function enterSite() {
 }
 
 enterButton.addEventListener("click", enterSite);
+introScreen.addEventListener("pointerdown", event => {
+  if (event.target.closest("button")) return;
+  introStartY = event.clientY;
+});
+introScreen.addEventListener("pointerup", event => {
+  if (introStartY !== null && introStartY - event.clientY > 45) enterSite();
+  introStartY = null;
+});
+introScreen.addEventListener("pointercancel", () => { introStartY = null; });
+introScreen.addEventListener("wheel", event => {
+  event.preventDefault();
+  if (event.deltaY > 24) enterSite();
+}, { passive: false });
 window.addEventListener("resize", renderTrack);
 
 renderSlides();
 renderTrack();
 updateChrome(activeIndex);
+prepareIntro();

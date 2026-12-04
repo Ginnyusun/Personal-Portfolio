@@ -6,7 +6,8 @@
     <meta name="theme-color" content="#000000" />
     <title>Siena Film Foundation</title>
     <link rel="icon" href="assets/stars.svg" />
-    <link rel="stylesheet" href="styles.css?v=20261030-3" />
+    <link rel="preload" as="image" href="assets/cards/optimized/01.webp" imagesrcset="assets/cards/optimized/01-mobile.webp 960w, assets/cards/optimized/01.webp 1920w" imagesizes="(max-width: 767px) calc(100vw - 32px), 92vw" fetchpriority="high" />
+    <link rel="stylesheet" href="styles.css?v=20261204-1" />
   </head>
   <body>
     <div class="site-shell">
@@ -19,7 +20,7 @@
         <div class="menu-cluster">
           <button class="film-ticket" id="ticketButton" aria-label="Open film menu" aria-expanded="false">
             <span class="ticket-top">
-              <img id="menuThumb" class="ticket-thumb" src="assets/cards/01.jpg" alt="" />
+              <img id="menuThumb" class="ticket-thumb" src="assets/cards/optimized/01-thumb.webp" width="160" height="90" alt="" decoding="async" />
               <span id="menuTitle" class="ticket-title">TWILIGHT BOOKSTORE</span>
               <span class="ticket-chevron" aria-hidden="true"></span>
             </span>
@@ -61,13 +62,20 @@
     </div>
 
     <section class="intro-screen" id="introScreen" aria-label="Enter Siena Film Foundation">
-      <svg class="intro-mark" viewBox="0 0 131 63" aria-hidden="true">
-        <use href="#sienaLogoPath"></use>
-      </svg>
-      <button class="intro-enter" id="enterButton" type="button">
-        <span>ENTER</span><span aria-hidden="true">→</span>
+      <div class="intro-identity">
+        <svg class="intro-mark" viewBox="0 0 131 63" aria-hidden="true"><use href="#sienaLogoPath"></use></svg>
+        <svg class="intro-mark intro-mark-progress" viewBox="0 0 131 63" aria-hidden="true"><use href="#sienaLogoPath"></use></svg>
+      </div>
+      <div class="intro-loader" id="introLoader" role="progressbar" aria-label="Preparing the portfolio" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="intro-load-meta"><span id="introStatus" role="status">Preparing your visit</span><span id="introPercent" aria-hidden="true">0%</span></div>
+        <div class="intro-load-track"><span></span></div>
+      </div>
+      <p class="intro-hint" id="introHint">A moment before the first frame.</p>
+      <button class="intro-enter" id="enterButton" type="button" disabled>
+        <span id="enterLabel">LOADING</span><span aria-hidden="true">→</span>
       </button>
     </section>
-    <script src="script.js?v=20261030-3"></script>
+    <script src="assets/card-images.js?v=20261204-1"></script>
+    <script src="script.js?v=20261204-1"></script>
   </body>
 </html>
